@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>AR Face Demo</title>
+
+<!-- MindAR + Three.js (무료 오픈소스) -->
+<script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-face-three.prod.js"></script>
+
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #000; font-family: 'Helvetica Neue', sans-serif; overflow: hidden; }
+
+  #container { position: relative; width: 100vw; height: 100vh; }
+
+  /* AR 캔버스는 MindAR이 자동 삽입 */
+  #container canvas,
+  #container video {
+    position: absolute !important;
+    top: 0; left: 0;
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover;
+  }
+
+  /* UI 오버레이 */
+  #ui {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  /* 상단 타이틀 */
+  #title {
+    position: absolute;
+    top: 20px; left: 50%;
+    transform: translateX(-50%);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 300;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    background: rgba(0,0,0,0.35);
+    padding: 6px 18px;
+    border-radius: 20px;
+    backdrop-filter: blur(8px);
+    border: 0.5px solid rgba(255,255,255,0.2);
+    white-space: nowrap;
+  }
+
+  /* 얼굴 감지 상태 표시 */
+  #status {
+    position: absolute;
+    top: 60px; left: 50%;
+    transform: translateX(-50%);
+    color: rgba(255,255,255,0.7);
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    transition: opacity 0.5s;
+  }
+
+  /* 하단 버튼 바 */
+  #controls {
+    position: absolute;
+    bottom: 40px; left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 12px;
+    pointer-events: all;
+  }
+
+  .btn {
+    background: rgba(255,255,255,0.12);
+    border: 0.5px solid rgba(255,255,255,0.3);
+    color: #fff;
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    padding: 10px 18px;
+    border-radius: 24px;
+    cursor: pointer;
+    backdrop-filter: blur(10px);
+    transition: background 0.2s, transform 0.1s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .btn:active { transform: scale(0.95); background: rgba(255,255,255,0.25); }
+  .btn.active { background: rgba(255,255,255,0.3); border-color: rgba(255,255,255,0.7); }
+
+  /* 컬러 피커 */
+  #color-row {
+    position: absolute;
+    bottom: 100px; left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 10px;
+    pointer-events: all;
+  }
+  .color-dot {
+    width: 28px; height: 28px;
+    border-radius: 50%;
+    cursor: pointer;
+    border: 2px solid transparent;
+    transition: border-color 0.2s, transform 0.15s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .color-dot:active { transform: scale(1.2); }
+  .color-dot.selected { border-color: #fff; }
+
+  /* 로딩 화면 */
+  #loading {
+    position: absolute;
+    inset: 0;
+    background: #000;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    gap: 20px;
+    transition: opacity 0.6s;
+  }
+  #loading.hidden { opacity: 0; pointer-events: none; }
+
+  .spinner {
+    width: 40px; height: 40px;
+    border: 1.5px solid rgba(255,255,255,0.15);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  #loading p {
+    color: rgba(255,255,255,0.6);
+    font-size: 12px;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+  }
+
+  /* 캡처 플래시 */
+  #flash {
+    position: absolute;
+    inset: 0;
+    background: #fff;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 50;
+    transition: opacity 0.08s;
+  }
+  #flash.on { opacity: 0.8; }
+
+  /* 카메라 전환 버튼 */
+  #flip-btn {
+    position: absolute;
+    top: 20px; right: 20px;
+    width: 40px; height: 40px;
+    background: rgba(0,0,0,0.35);
+    border: 0.5px solid rgba(255,255,255,0.2);
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+    pointer-events: all;
+    backdrop-filter: blur(8px);
+    color: #fff;
+    font-size: 18px;
+    -webkit-tap-highlight-color: transparent;
+  }
+</style>
+</head>
+<body>
+
+<div id="loading">
+  <div class="spinner"></div>
+  <p>카메라 초기화 중...</p>
+</div>
+
+<div id="flash"></div>
+
+<div id="container"></div>
+
+<div id="ui">
+  <div id="title">✦ AR Face Studio</div>
+  <div id="status">얼굴을 카메라에 맞춰주세요</div>
+
+  <!-- 색상 선택 -->
+  <div id="color-row">
+    <div class="color-dot selected" data-color="ff6eb4" style="background:#ff6eb4"></div>
+    <div class="color-dot" data-color="6eb4ff" style="background:#6eb4ff"></div>
+    <div class="color-dot" data-color="6effa0" style="background:#6effa0"></div>
+    <div class="color-dot" data-color="ffe06e" style="background:#ffe06e"></div>
+    <div class="color-dot" data-color="ffffff" style="background:#fff"></div>
+  </div>
+
+  <!-- 효과 선택 버튼 -->
+  <div id="controls">
+    <button class="btn active" data-effect="crown" onclick="setEffect('crown', this)">왕관</button>
+    <button class="btn" data-effect="halo" onclick="setEffect('halo', this)">헤일로</button>
+    <button class="btn" data-effect="ears" onclick="setEffect('ears', this)">귀</button>
+    <button class="btn" data-effect="glasses" onclick="setEffect('glasses', this)">안경</button>
+  </div>
+</div>
+
+<script>
+const { MindARThree } = window.MINDAR.FACE;
+const THREE = window.THREE;
+
+let mindarThree, scene, camera, renderer;
+let anchorHead, anchorForehead, anchorLeftEar, anchorRightEar, anchorNose;
+let currentEffect = 'crown';
+let currentColor = 0xff6eb4;
+let effectGroup = null;
+let isTracking = false;
+
+// 색상 선택
+document.querySelectorAll('.color-dot').forEach(dot => {
+  dot.addEventListener('click', () => {
+    document.querySelectorAll('.color-dot').forEach(d => d.classList.remove('selected'));
+    dot.classList.add('selected');
+    currentColor = parseInt(dot.dataset.color, 16);
+    if (effectGroup) updateColor(effectGroup, currentColor);
+  });
+});
+
+function updateColor(group, color) {
+  group.traverse(obj => {
+    if (obj.isMesh && obj.material) {
+      obj.material.color.setHex(color);
+    }
+  });
+}
+
+function setEffect(effect, btn) {
+  document.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  currentEffect = effect;
+  buildEffect();
+}
+
+// --- 3D 오브젝트 생성 ---
+
+function makeCrown(color) {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshPhongMaterial({ color, shininess: 120 });
+
+  // 왕관 베이스 링
+  const ring = new THREE.TorusGeometry(0.065, 0.008, 8, 32);
+  const ringMesh = new THREE.Mesh(ring, mat);
+  ringMesh.rotation.x = Math.PI / 2;
+  g.add(ringMesh);
+
+  // 왕관 뾰족한 부분들
+  const points = [
+    { x: 0, h: 0.055, scale: 1 },
+    { x: -0.045, h: 0.038, scale: 0.8 },
+    { x: 0.045, h: 0.038, scale: 0.8 },
+    { x: -0.07, h: 0.025, scale: 0.6 },
+    { x: 0.07, h: 0.025, scale: 0.6 },
+  ];
+
+  points.forEach(p => {
+    const peak = new THREE.ConeGeometry(0.012 * p.scale, p.h, 6);
+    const m = new THREE.Mesh(peak, mat);
+    m.position.set(p.x, p.h / 2, 0);
+    g.add(m);
+
+    // 보석
+    const gem = new THREE.SphereGeometry(0.009, 6, 6);
+    const gemMat = new THREE.MeshPhongMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.3, shininess: 200 });
+    const gemMesh = new THREE.Mesh(gem, gemMat);
+    gemMesh.position.set(p.x, p.h + 0.005, 0);
+    g.add(gemMesh);
+  });
+
+  return g;
+}
+
+function makeHalo(color) {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshPhongMaterial({ color, shininess: 200, transparent: true, opacity: 0.9 });
+
+  // 빛나는 링
+  const halo = new THREE.TorusGeometry(0.1, 0.007, 12, 64);
+  const mesh = new THREE.Mesh(halo, mat);
+  mesh.rotation.x = Math.PI / 2;
+
+  // 서포트 선
+  const barGeo = new THREE.CylinderGeometry(0.003, 0.003, 0.12, 6);
+  const barMat = new THREE.MeshPhongMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 });
+  [-0.04, 0.04].forEach(x => {
+    const bar = new THREE.Mesh(barGeo, barMat);
+    bar.position.set(x, -0.06, 0);
+    g.add(bar);
+  });
+
+  // 파티클 (작은 구체들)
+  for (let i = 0; i < 8; i++) {
+    const angle = (i / 8) * Math.PI * 2;
+    const spark = new THREE.Mesh(
+      new THREE.SphereGeometry(0.006, 4, 4),
+      new THREE.MeshPhongMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.5 })
+    );
+    spark.position.set(Math.cos(angle) * 0.1, 0, Math.sin(angle) * 0.1);
+    g.add(spark);
+  }
+
+  g.add(mesh);
+  return g;
+}
+
+function makeEars(color) {
+  const g = new THREE.Group();
+  const earMat = new THREE.MeshPhongMaterial({ color, shininess: 60 });
+  const innerMat = new THREE.MeshPhongMaterial({ color: 0xffaaaa, shininess: 40 });
+
+  [[-0.13, 0], [0.13, 0]].forEach(([x, y], i) => {
+    const ear = new THREE.Group();
+    const outer = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 8, 0, Math.PI * 2, 0, Math.PI * 0.75), earMat);
+    outer.scale.y = 1.25;
+    const inner = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8, 0, Math.PI * 2, 0, Math.PI * 0.6), innerMat);
+    inner.scale.y = 1.2;
+    inner.position.z = 0.008;
+
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.04, 8), earMat);
+    tip.position.y = 0.04;
+    tip.rotation.z = (i === 0 ? -1 : 1) * 0.2;
+
+    ear.add(outer); ear.add(inner); ear.add(tip);
+    ear.position.set(x, y, 0);
+    g.add(ear);
+  });
+  return g;
+}
+
+function makeGlasses(color) {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshPhongMaterial({ color, shininess: 180 });
+  const lensMat = new THREE.MeshPhongMaterial({
+    color: 0x88ccff, transparent: true, opacity: 0.35, shininess: 200
+  });
+
+  // 렌즈 2개
+  [[-0.04, 0], [0.04, 0]].forEach(([x]) => {
+    const frame = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.004, 8, 32), mat);
+    frame.position.x = x;
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.03, 32), lensMat);
+    lens.position.set(x, 0, -0.001);
+    g.add(frame); g.add(lens);
+  });
+
+  // 브릿지
+  const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.02, 6), mat);
+  bridge.rotation.z = Math.PI / 2;
+  bridge.position.y = 0.005;
+  g.add(bridge);
+
+  // 다리 (temples)
+  [[-0.085, 0.01], [0.085, 0.01]].forEach(([x, y]) => {
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.0025, 0.0025, 0.06, 6), mat);
+    arm.rotation.z = Math.PI / 2;
+    arm.position.set(x, y, 0.01);
+    g.add(arm);
+  });
+
+  return g;
+}
+
+// --- 효과 배치 ---
+
+function buildEffect() {
+  if (effectGroup) {
+    effectGroup.parent && effectGroup.parent.remove(effectGroup);
+    effectGroup = null;
+  }
+
+  const color = currentColor;
+
+  if (currentEffect === 'crown') {
+    effectGroup = makeCrown(color);
+    effectGroup.position.set(0, 0.12, 0.02);
+    effectGroup.scale.setScalar(1.2);
+    anchorForehead.group.add(effectGroup);
+  } else if (currentEffect === 'halo') {
+    effectGroup = makeHalo(color);
+    effectGroup.position.set(0, 0.18, 0);
+    anchorForehead.group.add(effectGroup);
+  } else if (currentEffect === 'ears') {
+    effectGroup = makeEars(color);
+    effectGroup.position.set(0, 0.08, -0.02);
+    anchorHead.group.add(effectGroup);
+  } else if (currentEffect === 'glasses') {
+    effectGroup = makeGlasses(color);
+    effectGroup.position.set(0, 0.01, 0.07);
+    anchorNose.group.add(effectGroup);
+  }
+}
+
+// --- 애니메이션 ---
+let clock;
+
+function animate() {
+  if (!mindarThree) return;
+  requestAnimationFrame(animate);
+
+  const t = clock ? clock.getElapsedTime() : 0;
+
+  if (effectGroup) {
+    if (currentEffect === 'crown') {
+      effectGroup.rotation.y = Math.sin(t * 1.2) * 0.12;
+      effectGroup.position.y = 0.12 + Math.sin(t * 2.5) * 0.005;
+    } else if (currentEffect === 'halo') {
+      effectGroup.rotation.z = t * 0.6;
+      effectGroup.position.y = 0.18 + Math.sin(t * 1.8) * 0.008;
+    } else if (currentEffect === 'ears') {
+      effectGroup.rotation.z = Math.sin(t * 3) * 0.06;
+    } else if (currentEffect === 'glasses') {
+      // 안경은 정적
+    }
+  }
+
+  renderer.render(scene, camera);
+}
+
+// --- MindAR 초기화 ---
+async function startAR() {
+  mindarThree = new MindARThree({
+    container: document.getElementById('container'),
+    uiLoading: 'no',
+    uiScanning: 'no',
+    uiError: 'no',
+  });
+
+  ({ scene, camera, renderer } = mindarThree);
+  clock = new THREE.Clock();
+
+  // 조명
+  const ambient = new THREE.AmbientLight(0xffffff, 0.8);
+  scene.add(ambient);
+  const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+  dirLight.position.set(0, 3, 5);
+  scene.add(dirLight);
+  const fillLight = new THREE.DirectionalLight(0xffddff, 0.4);
+  fillLight.position.set(-3, 0, 2);
+  scene.add(fillLight);
+
+  // 앵커 포인트 설정 (MindAR face landmarks)
+  // 0 = 머리 전체, 1 = 이마, 168 = 코 끝, 10 = 머리 상단
+  anchorHead = mindarThree.addAnchor(10);     // 머리 상단
+  anchorForehead = mindarThree.addAnchor(151); // 이마
+  anchorNose = mindarThree.addAnchor(1);       // 코
+  anchorLeftEar = mindarThree.addAnchor(234);  // 왼쪽 귀
+  anchorRightEar = mindarThree.addAnchor(454); // 오른쪽 귀
+
+  // 얼굴 감지 이벤트
+  mindarThree.on('faceLost', () => {
+    isTracking = false;
+    document.getElementById('status').textContent = '얼굴을 카메라에 맞춰주세요';
+  });
+
+  try {
+    await mindarThree.start();
+  } catch (e) {
+    document.getElementById('loading').innerHTML = '<p style="color:#ff6b6b;font-size:13px;text-align:center;padding:20px;">카메라 접근 권한을 허용해주세요.<br><br>브라우저 주소창의 카메라 아이콘을 눌러<br>권한을 허용하고 새로고침 하세요.</p>';
+    return;
+  }
+
+  // 로딩 숨기기
+  const loading = document.getElementById('loading');
+  loading.classList.add('hidden');
+  setTimeout(() => loading.style.display = 'none', 700);
+
+  document.getElementById('status').textContent = '얼굴을 카메라에 맞춰주세요';
+
+  buildEffect();
+  animate();
+
+  // 얼굴 감지 상태 체크
+  setInterval(() => {
+    if (anchorForehead && anchorForehead.group) {
+      const visible = anchorForehead.group.visible;
+      if (visible !== isTracking) {
+        isTracking = visible;
+        document.getElementById('status').textContent = visible ? '✓ 얼굴 인식됨' : '얼굴을 카메라에 맞춰주세요';
+      }
+    }
+  }, 300);
+}
+
+startAR();
+</script>
+</body>
+</html>
